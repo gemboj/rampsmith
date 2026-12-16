@@ -1,16 +1,18 @@
 // App state shape + the real share-link encode/decode. The query format
-// (?x=..&colors=hex:cfgIndex,...&cfg0=hue;sat;val&cfg1=...) is the same
+// (?x=..&colors=hex:cfgIndex,...&cfg0=hue;sat;val&cfg1=...&n0=name...) is the same
 // shape the mockup already built as a display-only string
 // (Main.dc.html:2364-2369, using encodeShift) - this just also parses it
 // back on load and writes it to location.hash instead of only displaying it.
 
 var MAX_BASE_COLORS = 30;
+var MAX_COLOR_NAME_LENGTH = 32;
 
 function makeColorEntry(id, hex) {
   var fields = deriveColorFields(hex);
   return Object.assign({
     id: id,
     hex: hex,
+    name: '',
     pickerOpen: false,
     pickerMode: 'hsv',
     hexDraft: hex,
@@ -55,6 +57,13 @@ function encodeShareQuery(state) {
     usedConfigIndexes.map(function (i) {
       var cfg = state.shiftConfigs[i];
       return '&cfg' + i + '=' + encodeURIComponent(encodeShift(cfg.hue) + ';' + encodeShift(cfg.sat) + ';' + encodeShift(cfg.val));
+    }).join('') +
+    // Names go in their own n<index> params (index = position in colors)
+    // rather than inside the colors token: URLSearchParams decodes the whole
+    // colors value before it's split on ',' / ':', so a name containing
+    // either would break that split. Unnamed colors are omitted.
+    state.colors.map(function (c, i) {
+      return c.name ? '&n' + i + '=' + encodeURIComponent(c.name) : '';
     }).join('');
 }
 
@@ -90,6 +99,7 @@ function decodeShareQuery(query) {
       var configIndex = clamp(Math.round(Number(bits[1] || 0)) || 0, 0, SHIFT_CONFIG_COUNT_MAX - 1);
       var entry = makeColorEntry(idx + 1, hex.toLowerCase());
       entry.configIndex = configIndex;
+      entry.name = (params.get('n' + idx) || '').slice(0, MAX_COLOR_NAME_LENGTH);
       return entry;
     }).filter(Boolean).slice(0, MAX_BASE_COLORS);
     if (colorEntries.length === 0) return null;
@@ -147,7 +157,7 @@ function configSnapshot(state) {
     X: state.X,
     nextId: state.nextId,
     shiftConfigs: state.shiftConfigs.map(function (c) { return Object.assign({}, c); }),
-    colors: state.colors.map(function (c) { return { id: c.id, hex: c.hex, configIndex: c.configIndex || 0 }; }),
+    colors: state.colors.map(function (c) { return { id: c.id, hex: c.hex, configIndex: c.configIndex || 0, name: c.name || '' }; }),
   };
 }
 function snapshotsEqual(a, b) {

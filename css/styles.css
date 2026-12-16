@@ -299,17 +299,17 @@ a:hover { color: oklch(88% 0.13 195); }
 }
 .wheel-panel-root {
   display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
+  flex-direction: row;
+  align-items: stretch;
+  gap: 16px;
   height: 100%;
   min-height: 0;
   width: 100%;
 }
 .wheel-disc-wrap {
-  flex: 1;
+  flex: 0 0 300px;
   min-height: 0;
-  width: 100%;
+  height: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -323,6 +323,25 @@ a:hover { color: oklch(88% 0.13 195); }
   border-radius: 50%;
   border: 3px solid oklch(9% 0.02 290);
   background: radial-gradient(circle closest-side, oklch(100% 0 0) 0%, transparent 100%), conic-gradient(red, yellow, lime, cyan, blue, magenta, red);
+}
+/* Range charts beside the wheel (see buildStatsCard in app.js) - same card
+   look as the Shift tab's curve cards. */
+.stats-card-row {
+  display: flex;
+  flex-direction: row;
+  gap: 16px;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.stats-readout {
+  font-size: 11px;
+  color: oklch(80% 0.15 195);
+  letter-spacing: 0.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 .wheel-dot-hit {
   cursor: grab;
@@ -582,22 +601,18 @@ body::-webkit-scrollbar-thumb:hover, .colors-scroll::-webkit-scrollbar-thumb:hov
   .pf-content[data-mobile-tab="shift"] .bottom-panel,
   .pf-content[data-mobile-tab="wheel"] .bottom-panel { display: flex; }
   .pf-content[data-mobile-tab="settings"] .mobile-settings-panel { display: flex; }
-  /* Wheel tab has no config-controls-row content (it's shift-only), so the
-     now-empty vertical-tabs strip would otherwise show as an empty
-     bordered bar above the wheel disc. */
-  .pf-content[data-mobile-tab="wheel"] .vertical-tabs { display: none; }
 
   /* margin-bottom (not padding on the bordered panel inside) reserves room
      below the last ramp for scrollToRevealPopover() (see app.js) to actually
      scroll into - without it, the page could be too short to scroll far
      enough to uncover the popover for a swatch near the end of the list, no
-     matter how much room the popover needs. 340px comfortably covers the
+     matter how much room the popover needs. 400px comfortably covers the
      popover's tallest state (see .popover's max-height) plus margin; putting
      it here (outside the bordered box) keeps that box snug around the
      actual ramp content. Overlapping .mobile-nav at the very bottom is fine
      (.popover renders above it - see the z-index below), so this only needs
      to cover the popover's own height, not the nav bar's on top of that. */
-  .colors-panel { min-height: 0; margin-bottom: 340px; }
+  .colors-panel { min-height: 0; margin-bottom: 400px; }
   .colors-scroll { flex: none; overflow-y: visible; }
   .desktop-controls-row { display: none; }
   .mobile-controls-row { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; flex-shrink: 0; }
@@ -669,8 +684,10 @@ body::-webkit-scrollbar-thumb:hover, .colors-scroll::-webkit-scrollbar-thumb:hov
   .curve-card-row { flex-direction: column; flex: none; height: auto; }
   .curve-card { height: auto; }
   .curve-plot { flex: none; height: 208px; }
-  .wheel-panel-root { height: auto; }
-  .wheel-disc-wrap { flex: none; }
+  .wheel-panel-root { height: auto; flex-direction: column; align-items: center; }
+  .wheel-disc-wrap { flex: none; height: auto; width: 100%; }
+  .stats-card-row { flex-direction: column; width: 100%; flex: none; }
+  .stats-plot { height: 200px; }
   .wheel-disc { height: auto; width: min(380px, 100%); max-height: none; }
 
   .mobile-nav {

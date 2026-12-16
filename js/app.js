@@ -111,7 +111,7 @@ function applyHistorySnapshot(snap) {
   var colors = snap.colors.map(function (sc) {
     var existing = getColor(sc.id);
     var base = existing || makeColorEntry(sc.id, sc.hex);
-    return Object.assign({}, base, { hex: sc.hex, configIndex: sc.configIndex }, deriveColorFields(sc.hex));
+    return Object.assign({}, base, { hex: sc.hex, configIndex: sc.configIndex, name: sc.name || '' }, deriveColorFields(sc.hex));
   });
   isTimeTraveling = true;
   setState({
@@ -557,7 +557,8 @@ function updateShiftPanel() {
   dicePips(activeConfigIndex).forEach(function (pip) {
     refs.activeDiceSvg.appendChild(svgEl('circle', { cx: pip.cx, cy: pip.cy, r: 2.4, fill: pip.color }));
   });
-  refs.activeDiceBtn.title = 'Configuration ' + (activeConfigIndex + 1) + ' — click to switch which configuration these cards edit';
+  refs.activeDiceBtn.title = 'Configuration ' + (activeConfigIndex + 1) + ' — click to switch which configuration '
+    + ((state.rightTab || 'shift') === 'wheel' ? 'the range charts highlight' : 'these cards edit');
   var canAdd = state.shiftConfigs.length < SHIFT_CONFIG_COUNT_MAX;
   refs.addConfigBtn.style.cssText = canAdd ? '' : STYLE_DISABLED;
   refs.addConfigBtn.title = 'Add a new configuration';
@@ -573,12 +574,138 @@ function updateShiftPanel() {
 
 // ---------------------------------------------------------------------------
 // Color wheel panel. No repeated "COLOR WHEEL" title - the tab already
-// says that; just a short caption and the disc itself.
+// says that; just the disc itself, plus two range charts (L and C) that
+// compare the configurations side by side, highlighting the active one
+// (state.activeConfig, the same one the sidebar dice switches).
 // ---------------------------------------------------------------------------
+var statsCardRefs = {};
 function buildWheelPanel() {
   refs.wheelDisc = h('div', { className: 'wheel-disc' });
   var discWrap = h('div', { className: 'wheel-disc-wrap' }, refs.wheelDisc);
-  return h('div', { className: 'wheel-panel-root' }, [discWrap]);
+  statsCardRefs.l = buildStatsCard('l', 'LIGHTNESS', 'background: linear-gradient(90deg, #000000, #ffffff);');
+  statsCardRefs.c = buildStatsCard('c', 'CHROMA', 'background: linear-gradient(90deg, oklch(55% 0 0), oklch(75% 0.18 345));');
+  var statsRow = h('div', { className: 'stats-card-row' }, [statsCardRefs.l.root, statsCardRefs.c.root]);
+  return h('div', { className: 'wheel-panel-root' }, [discWrap, statsRow]);
+}
+
+// One column per configuration, so object types (background, foreground,
+// ...) can be compared at a glance rather than inspected step by step:
+// thin bar = outer range (darkest/dullest to lightest/most saturated value
+// any of its ramps reaches), thick box = the base patches' range, white tick
+// = overall average. Columns use their configuration's dice color; the
+// active one is highlighted, and clicking a column makes it active. The
+// header reads out the hovered column, or the active one otherwise.
+var STATS_MARGIN = { left: 30, right: 10, top: 10, bottom: 26 };
+function buildStatsCard(key, label, swatchStyle) {
+  var hoverIndex = null;
+  var plotW = 300, plotH = 200;
+  var lastStats = null;
+  var swatch = h('div', { className: 'hsv-swatch', style: swatchStyle });
+  var labelEl = h('div', { className: 'pixel-label', style: 'font-size:13px;color:oklch(92% 0.01 290);' }, label);
+  var readout = h('div', { className: 'pixel-text stats-readout' });
+  var headerRow = h('div', { style: 'display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 10px;flex-shrink:0;min-width:0;' }, [
+    h('div', { style: 'display:flex;align-items:center;gap:10px;flex-shrink:0;' }, [swatch, labelEl]),
+    readout,
+  ]);
+  var svg = svgEl('svg', { width: '100%', height: '100%', viewBox: '0 0 ' + plotW + ' ' + plotH, style: 'display:block;cursor:pointer;' });
+  var plotWrap = h('div', { className: 'bevel-well curve-plot stats-plot' }, svg);
+  var root = h('div', { className: 'curve-card stats-card' }, [headerRow, plotWrap]);
+  // Looking at a chart shouldn't clear the current swatch selection (see
+  // onRootClick).
+  root.addEventListener('click', function (e) { e.stopPropagation(); });
+
+  function columnAt(e) {
+    var n = state.shiftConfigs.length;
+    var rect = svg.getBoundingClientRect();
+    var x = (e.clientX - rect.left) * (plotW / rect.width);
+    var innerW = plotW - STATS_MARGIN.left - STATS_MARGIN.right;
+    var i = Math.floor((x - STATS_MARGIN.left) / (innerW / n));
+    return i >= 0 && i < n ? i : null;
+  }
+  svg.addEventListener('pointermove', function (e) {
+    var i = columnAt(e);
+    if (i !== hoverIndex) { hoverIndex = i; update(); }
+  });
+  svg.addEventListener('pointerleave', function () { if (hoverIndex !== null) { hoverIndex = null; update(); } });
+  svg.addEventListener('click', function (e) {
+    var i = columnAt(e);
+    if (i !== null && i !== state.activeConfig) setState({ activeConfig: i });
+  });
+
+  if (typeof ResizeObserver !== 'undefined') {
+    new ResizeObserver(function (entries) {
+      var r = entries[entries.length - 1].contentRect;
+      var w = Math.round(r.width), hh = Math.round(r.height);
+      if (w <= 0 || hh <= 0 || (w === plotW && hh === plotH)) return;
+      plotW = w; plotH = hh;
+      svg.setAttribute('viewBox', '0 0 ' + plotW + ' ' + plotH);
+      update();
+    }).observe(plotWrap);
+  }
+
+  function fmt(v) { return String(Math.round(v)); }
+
+  function update(stats) {
+    if (stats !== undefined) lastStats = stats;
+    stats = lastStats;
+    if (!stats) return;
+    svg.innerHTML = '';
+    var n = stats.length, active = state.activeConfig || 0;
+    var left = STATS_MARGIN.left, right = plotW - STATS_MARGIN.right;
+    var top = STATS_MARGIN.top, bottom = plotH - STATS_MARGIN.bottom;
+    var colW = (right - left) / n;
+    function yOf(v) { return bottom - (clamp(v, 0, 100) / 100) * (bottom - top); }
+    function colX(i) { return left + colW * (i + 0.5); }
+
+    svg.appendChild(svgEl('rect', { x: left + colW * active, y: top, width: colW, height: bottom - top, fill: 'oklch(100% 0 0 / 0.06)' }));
+    if (hoverIndex !== null && hoverIndex !== active && hoverIndex < n) {
+      svg.appendChild(svgEl('rect', { x: left + colW * hoverIndex, y: top, width: colW, height: bottom - top, fill: 'oklch(100% 0 0 / 0.03)' }));
+    }
+    [0, 25, 50, 75, 100].forEach(function (v) {
+      var y = yOf(v);
+      svg.appendChild(svgEl('line', { x1: left, x2: right, y1: y, y2: y, stroke: v === 0 || v === 100 ? 'oklch(30% 0.04 290)' : 'oklch(22% 0.03 290)', 'stroke-width': 1 }));
+      if (v % 50 === 0) {
+        var t = svgEl('text', { x: left - 6, y: y + 4, 'text-anchor': 'end', fill: 'oklch(55% 0.02 290)', 'font-size': 10, 'font-family': 'Share Tech Mono, monospace' });
+        t.textContent = String(v);
+        svg.appendChild(t);
+      }
+    });
+
+    var outerW = Math.max(4, Math.min(colW * 0.12, 10));
+    var baseW = Math.max(10, Math.min(colW * 0.4, 36));
+    stats.forEach(function (cs, i) {
+      var cx = colX(i);
+      var color = DICE_COLORS[i % DICE_COLORS.length];
+      // Mini dice under each column, matching the sidebar's dice button.
+      var dice = svgEl('g', { transform: 'translate(' + (cx - 7) + ',' + (bottom + 6) + ') scale(0.7)', opacity: cs ? 1 : 0.35 });
+      dicePips(i).forEach(function (pip) { dice.appendChild(svgEl('circle', { cx: pip.cx, cy: pip.cy, r: 2.4, fill: pip.color })); });
+      svg.appendChild(dice);
+      if (!cs) return;
+      var s = cs[key];
+      svg.appendChild(svgEl('rect', { x: cx - outerW / 2, y: yOf(s.max), width: outerW, height: Math.max(1, yOf(s.min) - yOf(s.max)), fill: color, opacity: 0.45 }));
+      [s.min, s.max].forEach(function (v) {
+        svg.appendChild(svgEl('line', { x1: cx - baseW * 0.35, x2: cx + baseW * 0.35, y1: yOf(v), y2: yOf(v), stroke: color, 'stroke-width': 2 }));
+      });
+      var bTop = yOf(s.baseMax);
+      svg.appendChild(svgEl('rect', { x: cx - baseW / 2, y: bTop, width: baseW, height: Math.max(3, yOf(s.baseMin) - bTop), fill: color, 'fill-opacity': 0.35, stroke: color, 'stroke-width': 2 }));
+      var my = yOf(s.mean);
+      svg.appendChild(svgEl('line', { x1: cx - baseW / 2 - 4, x2: cx + baseW / 2 + 4, y1: my, y2: my, stroke: 'oklch(97% 0.01 290)', 'stroke-width': 2.5 }));
+    });
+
+    var idx = hoverIndex !== null && hoverIndex < n ? hoverIndex : active;
+    var cur = stats[idx];
+    readout.textContent = 'CFG ' + (idx + 1) + ' · ' + (cur
+      ? fmt(cur[key].min) + '–' + fmt(cur[key].max) + ' · BASE ' + fmt(cur[key].baseMin) + '–' + fmt(cur[key].baseMax) + ' · AVG ' + fmt(cur[key].mean)
+      : 'no colors');
+  }
+
+  return { root: root, update: update };
+}
+function updateWheelStats() {
+  if ((state.rightTab || 'shift') !== 'wheel') return;
+  var stats = configRangeStats(state.colors, state.shiftConfigs, state.X);
+  statsCardRefs.l.update(stats);
+  statsCardRefs.c.update(stats);
 }
 
 function ensureWheelMarker(id) {
@@ -722,7 +849,14 @@ function ensureColorRefs(id) {
 
   hexInput.addEventListener('input', function (e) { onHexDraftChange(id, e.target.value); });
 
-  var popover = h('div', { className: 'popover' }, [popoverTopRow, tabsRow, oklchPanel, hsvPanel, hexPanel]);
+  var nameInput = h('input', { type: 'text', className: 'value-input pixel-text', maxlength: String(MAX_COLOR_NAME_LENGTH), placeholder: 'Unnamed', style: 'width:100%;height:32px;font-size:15px;text-align:left;' });
+  nameInput.addEventListener('input', function (e) { onNameChange(id, e.target.value); });
+  var namePanel = h('div', { className: 'channel-row' }, [
+    h('div', { className: 'pixel-text', style: 'font-size:11px;color:oklch(60% 0.02 290);letter-spacing:1px;text-transform:uppercase;' }, 'Name'),
+    nameInput,
+  ]);
+
+  var popover = h('div', { className: 'popover' }, [popoverTopRow, namePanel, tabsRow, oklchPanel, hsvPanel, hexPanel]);
   popover.addEventListener('click', function (e) { e.stopPropagation(); });
 
   var swatchWrap = h('div', { style: 'position:relative;' }, [swatchBtn, popover]);
@@ -765,7 +899,7 @@ function ensureColorRefs(id) {
     hsvTab: hsvTab, oklchTab: oklchTab, hexTab: hexTab,
     hsvPanel: hsvPanel, oklchPanel: oklchPanel, hexPanel: hexPanel,
     hRow: hRow, sRow: sRow, vRow: vRow, lRow: lRow, cRow: cRow, ohRow: ohRow,
-    hexInput: hexInput, eyedropperInput: eyedropperInput,
+    hexInput: hexInput, nameInput: nameInput, eyedropperInput: eyedropperInput,
     displayLabel: displayLabel, selectedLabel: selectedLabel,
     diceSvg: diceSvg, diceBtn: diceBtn, copyIcon: copyIcon,
     actionsMenu: actionsMenu,
@@ -812,6 +946,12 @@ function commitOklchChannel(id, channelIdx, v) {
 }
 function setMode(id, mode) {
   setState({ colors: state.colors.map(function (x) { return x.id === id ? Object.assign({}, x, { pickerMode: mode }) : x; }) });
+}
+function onNameChange(id, v) {
+  var name = v.slice(0, MAX_COLOR_NAME_LENGTH);
+  setState({ colors: state.colors.map(function (x) {
+    return x.id === id ? Object.assign({}, x, { name: name }) : x;
+  }) });
 }
 function onHexDraftChange(id, v) {
   var trimmed = v.trim();
@@ -967,7 +1107,7 @@ function onCycleConfig(id) {
 }
 function onCycleColorDisplay(e) {
   e.stopPropagation();
-  var order = ['hex', 'hsv', 'oklch'];
+  var order = ['hex', 'hsv', 'oklch', 'name'];
   var idx = order.indexOf(state.colorDisplayMode);
   setState({ colorDisplayMode: order[(idx + 1) % order.length] });
 }
@@ -1054,8 +1194,15 @@ function updateColorItem(id) {
   r.detailsRow.style.display = isCompact ? 'none' : 'flex';
   if (isCompact) return;
 
-  r.displayLabel.textContent = formatBaseColorDisplay(c, state.colorDisplayMode);
-  if (hasSelection) renderSelectedLabel(r.selectedLabel, ramp[selIndex], state.colorDisplayMode, clipFlags[selIndex]);
+  // 'name' mode: an unnamed color shows a dimmed placeholder rather than an
+  // empty line, so the label block stays visible/clickable. The selected
+  // step reads as the name plus its offset from the base (e.g. "Grass +2").
+  var isNameMode = state.colorDisplayMode === 'name';
+  var displayName = c.name ? c.name : 'Unnamed';
+  r.displayLabel.textContent = isNameMode ? displayName : formatBaseColorDisplay(c, state.colorDisplayMode);
+  r.displayLabel.style.color = isNameMode && !c.name ? 'oklch(50% 0.02 290)' : 'oklch(92% 0.01 290)';
+  if (hasSelection && isNameMode) r.selectedLabel.textContent = displayName + (selStep === 0 ? '' : ' ' + (selStep > 0 ? '+' : '') + selStep);
+  else if (hasSelection) renderSelectedLabel(r.selectedLabel, ramp[selIndex], state.colorDisplayMode, clipFlags[selIndex]);
   else r.selectedLabel.textContent = ' ';
   r.selectedLabel.style.visibility = hasSelection ? 'visible' : 'hidden';
 
@@ -1084,6 +1231,7 @@ function updateColorItem(id) {
 
   var hexDraft = c.hexDraft != null ? c.hexDraft : c.hex;
   if (document.activeElement !== r.hexInput) r.hexInput.value = hexDraft;
+  if (document.activeElement !== r.nameInput) r.nameInput.value = c.name || '';
 
   r.diceSvg.innerHTML = '';
   dicePips(colorConfigIndex).forEach(function (pip) {
@@ -1222,7 +1370,8 @@ function updateRightTabs() {
   refs.tabWheelBtn.className = 'tab-btn vtab-icon-btn ' + (!isShift ? 'tab-active' : 'tab-inactive');
   refs.shiftPanel.style.display = isShift ? 'flex' : 'none';
   refs.wheelPanel.style.display = !isShift ? 'flex' : 'none';
-  refs.configControlsRow.style.display = isShift ? 'flex' : 'none';
+  refs.shiftInfoSection.style.display = isShift ? '' : 'none';
+  refs.wheelInfoSection.style.display = isShift ? 'none' : '';
 }
 
 function updateHeader() {
@@ -1499,14 +1648,22 @@ function buildBottomPanel() {
 
   var infoIcon = h('div', { className: 'bevel-well', style: 'width:20px;height:20px;border-radius:50%;flex-shrink:0;display:flex;align-items:center;justify-content:center;cursor:help;' },
     h('span', { className: 'pixel-label', style: 'font-size:11px;color:oklch(70% 0.13 195);line-height:1;' }, 'i'));
-  refs.infoPopover = h('div', { className: 'info-popover' }, [
-    h('div', {}, [
+  // The Wheel tab shares this sidebar (same configuration controls), but
+  // explains its range charts instead of the curve-editing graphs.
+  refs.wheelInfoSection = h('div', {}, [
+    h('div', { className: 'pixel-label', style: 'font-size:12px;color:oklch(80% 0.15 195);letter-spacing:1px;' }, 'RANGE CHARTS'),
+    h('div', { className: 'pixel-text', style: 'font-size:12px;color:oklch(80% 0.02 290);margin-top:4px;' }, 'One column per configuration, covering every color assigned to it. The thin bar is the outer range - the lowest to highest value any of its ramps reaches; the thick box is the range of the base (middle) patches; the white tick is the overall average. L is lightness 0-100; C is chroma as % of the most the color can have at that lightness and hue. Hover a column to read its numbers, click it to make it the current configuration.'),
+  ]);
+  refs.shiftInfoSection = h('div', {}, [
       h('div', { className: 'pixel-label', style: 'font-size:12px;color:oklch(80% 0.15 195);letter-spacing:1px;' }, 'GRAPHS'),
       h('div', { className: 'pixel-text', style: 'font-size:12px;color:oklch(80% 0.02 290);margin-top:4px;' }, 'Drag a dot on the graph or type a value. Double-click a dot to switch it between automatic (white) and manual (hollow) tangents.'),
-    ]),
+    ]);
+  refs.infoPopover = h('div', { className: 'info-popover' }, [
+    refs.shiftInfoSection,
+    refs.wheelInfoSection,
     h('div', {}, [
       h('div', { className: 'pixel-label', style: 'font-size:12px;color:oklch(80% 0.15 195);letter-spacing:1px;' }, 'CONFIGURATIONS'),
-      h('div', { className: 'pixel-text', style: 'font-size:12px;color:oklch(80% 0.02 290);margin-top:4px;' }, "The dice icon cycles through the configurations these cards edit - up to 6. Each base color has its own dice icon to assign it a configuration; colors sharing one share its shift settings. The + adds a new configuration; the X deletes the current one (at least one must remain)."),
+      h('div', { className: 'pixel-text', style: 'font-size:12px;color:oklch(80% 0.02 290);margin-top:4px;' }, "The dice icon cycles through the configurations - up to 6. On the Shift tab it picks which one the curve cards edit; on the Wheel tab, which one the range charts highlight. Each base color has its own dice icon to assign it a configuration; colors sharing one share its shift settings. The + adds a new configuration; the X deletes the current one (at least one must remain)."),
     ]),
   ]);
   // :hover (below) covers mouse users; touch devices have no real hover, so
@@ -1590,6 +1747,7 @@ function render() {
   updateRightTabs();
   updateShiftPanel();
   updateWheel();
+  updateWheelStats();
   updateMobileNav();
 }
 

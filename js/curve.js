@@ -364,3 +364,34 @@ function computeCurveSvg(comp, X, absoluteTarget, plotW, plotH) {
     rightHandle: { x: handleFracToPx(handles.rightHandle.tFrac, 'right', plotW).toFixed(1), y: valToY(handles.rightHandle.y, domainMin, domainMax, plotH).toFixed(1) },
   };
 }
+
+// Per-configuration L/C summary - what the Wheel tab's range charts compare
+// side by side (configurations stand for object types, e.g. background vs
+// foreground, so the point is checking one sits in a narrower/lower band
+// than another). For each configuration, over every color assigned to it:
+//   min/max   - the outer range across every step of every ramp
+//   baseMin/baseMax - the range of the base (main, step 0) patches alone
+//   mean      - average over all steps of all ramps (the overall level)
+// Values are genRampSteps' lPct/cPct: L 0..100, C as % of the gamut max at
+// that L/H (the OKLCH picker's own units). An unused configuration is null.
+function configRangeStats(colors, shiftConfigs, X) {
+  return shiftConfigs.map(function (cfg, configIndex) {
+    var members = colors.filter(function (c) { return (c.configIndex || 0) === configIndex; });
+    if (members.length === 0) return null;
+    var acc = { l: [], c: [], lBase: [], cBase: [] };
+    members.forEach(function (c) {
+      genRampSteps(c.hex, X, cfg.hue, cfg.sat, cfg.val).forEach(function (s, i) {
+        acc.l.push(s.lPct); acc.c.push(s.cPct);
+        if (i === X) { acc.lBase.push(s.lPct); acc.cBase.push(s.cPct); }
+      });
+    });
+    function summary(all, base) {
+      return {
+        min: Math.min.apply(null, all), max: Math.max.apply(null, all),
+        baseMin: Math.min.apply(null, base), baseMax: Math.max.apply(null, base),
+        mean: all.reduce(function (a, v) { return a + v; }, 0) / all.length,
+      };
+    }
+    return { count: members.length, l: summary(acc.l, acc.lBase), c: summary(acc.c, acc.cBase) };
+  });
+}

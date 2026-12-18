@@ -878,7 +878,7 @@ function ensureColorRefs(id) {
 
   var removeBtn = h('div', { className: 'bevel-raised action-btn' },
     svgFromMarkup('<svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="square"><path d="M4 4l12 12M16 4L4 16"></path></svg>'));
-  removeBtn.addEventListener('click', function () { onRemoveColor(id); });
+  removeBtn.addEventListener('click', function () { onRequestRemoveColor(id); });
 
   // On mobile the dice/copy/remove trio collapses behind a per-item kebab
   // button (see .color-kebab-btn / .color-actions-menu); on desktop that
@@ -1089,6 +1089,39 @@ function onCopyHex(id) {
   clearTimeout(colorCopyTimer);
   setState({ copiedColorId: id });
   colorCopyTimer = setTimeout(function () { setState({ copiedColorId: null }); }, 200);
+}
+// Named colors ask first - a name is user effort worth guarding; unnamed
+// ones go immediately, as before.
+function onRequestRemoveColor(id) {
+  var c = state.colors.find(function (x) { return x.id === id; });
+  if (!c) return;
+  if (!c.name) { onRemoveColor(id); return; }
+  showConfirmDialog('Delete "' + c.name + '"?', 'DELETE', function () { onRemoveColor(id); });
+}
+// Imperative one-off modal: lives outside state/render since it is
+// transient and blocks everything else while open.
+function showConfirmDialog(message, confirmLabel, onConfirm) {
+  var cancelBtn = h('div', { className: 'bevel-raised confirm-btn pixel-label' }, 'CANCEL');
+  var okBtn = h('div', { className: 'bevel-raised confirm-btn confirm-btn-danger pixel-label' }, confirmLabel);
+  var box = h('div', { className: 'confirm-box', role: 'dialog', 'aria-modal': 'true' }, [
+    h('div', { className: 'pixel-text', style: 'font-size:14px;color:oklch(92% 0.01 290);overflow-wrap:anywhere;' }, message),
+    h('div', { className: 'confirm-actions' }, [cancelBtn, okBtn]),
+  ]);
+  var overlay = h('div', { className: 'confirm-overlay' }, box);
+  function close() {
+    overlay.remove();
+    document.removeEventListener('keydown', onKey, true);
+  }
+  function onKey(e) {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+    else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); close(); onConfirm(); }
+    else if (e.ctrlKey || e.metaKey) { e.stopPropagation(); } // no undo/redo underneath
+  }
+  overlay.addEventListener('click', function (e) { if (e.target === overlay) close(); });
+  cancelBtn.addEventListener('click', close);
+  okBtn.addEventListener('click', function () { close(); onConfirm(); });
+  document.addEventListener('keydown', onKey, true);
+  document.body.appendChild(overlay);
 }
 function onRemoveColor(id) {
   var patch = { colors: state.colors.filter(function (x) { return x.id !== id; }) };

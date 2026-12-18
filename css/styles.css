@@ -176,6 +176,43 @@ a:hover { color: oklch(88% 0.13 195); }
 .info-btn:hover .info-popover {
   display: flex;
 }
+.confirm-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: oklch(9% 0.02 290 / 0.6);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+.confirm-box {
+  width: 320px;
+  max-width: 100%;
+  background: oklch(19% 0.035 290);
+  border: 3px solid oklch(9% 0.02 290);
+  box-shadow: inset 2px 2px 0 0 oklch(38% 0.045 290), 6px 6px 0 0 oklch(9% 0.02 290);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+.confirm-btn {
+  padding: 8px 12px;
+  font-size: 11px;
+  letter-spacing: 1px;
+  background: oklch(24% 0.035 290);
+  color: oklch(80% 0.02 290);
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.confirm-btn-danger { color: oklch(75% 0.18 345); }
 .mode-tab {
   flex: 1;
   text-align: center;
